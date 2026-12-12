@@ -30,6 +30,27 @@ Use `-A x64` in a separate build directory for x64. MSVC builds require the
 Windows version supported by the selected Microsoft CRT; they are not the
 legacy NT4/Win9x binaries. Windows installation places the executable in `bin`.
 
+## Win32 ZIP
+
+Run [Build Win32](.github/workflows/release.yml) manually in GitHub Actions
+to download `hdparm-win32-9.65.zip` as a workflow artifact. Pushing a tag
+such as `win32-9.65` publishes the ZIP on GitHub Releases. A packaging revision
+such as `win32-9.65-2` keeps the same ZIP name. Tags prefixed with `v` identify
+the upstream source imports.
+
+The workflow builds both binaries on Debian Bookworm. To package locally
+with the same tools, run the following from the source directory.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-i686.cmake \
+  -DHDPARM_STATIC=ON -DCMAKE_EXE_LINKER_FLAGS=-s \
+  -DHDPARM_BUILD_VXD=ON -DBUILD_TESTING=OFF
+cmake --build build --target hdparm hdparm_vxd
+python3 tools/check_pe.py build/hdparm.exe --legacy
+python3 tools/package_win32.py build
+```
+
 ## Names, transports and limits
 
 `hdparm --list` enumerates accessible disk and optical device names. On NT,

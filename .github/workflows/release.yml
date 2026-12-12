@@ -1,0 +1,75 @@
+name: Build Win32
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['win32-*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    # Bookworm's MSVCRT-based MinGW toolchain targets NT4 and Windows 98.
+    container: node:24-bookworm-slim
+    concurrency: win32-${{ github.ref }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git gh jq cmake ninja-build python3 \
+            gcc-mingw-w64-i686-win32 clang-19 lld-19 nasm
+
+      - name: Check out hdparm
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build hdparm.exe and HDPARM.VXD
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-i686.cmake \
+            -DHDPARM_STATIC=ON -DCMAKE_EXE_LINKER_FLAGS=-s \
+            -DHDPARM_BUILD_VXD=ON -DBUILD_TESTING=OFF
+          cmake --build build --target hdparm hdparm_vxd
+          python3 tools/check_pe.py build/hdparm.exe --legacy
+
+      - name: Package the Windows binaries
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          asset=$(python3 tools/package_win32.py build --tag "$RELEASE_TAG")
+          sha256sum "$asset"
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+
+      - name: Upload the ZIP for manual builds
+        if: github.event_name == 'workflow_dispatch' && !env.ACT
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.ASSET }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Publish the ZIP to GitHub Releases
+        if: github.event_name == 'push' && !env.ACT
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if release=$(gh release view --repo "$GITHUB_REPOSITORY" --json assets,isDraft -- "$GITHUB_REF_NAME"); then
+            if ! jq -e --arg name "${ASSET##*/}" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null; then
+              gh release upload --repo "$GITHUB_REPOSITORY" -- "$GITHUB_REF_NAME" "$ASSET"
+            fi
+            if jq -e '.isDraft' <<< "$release" >/dev/null; then
+              gh release edit --repo "$GITHUB_REPOSITORY" --draft=false -- "$GITHUB_REF_NAME"
+            fi
+          else
+            gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- "$GITHUB_REF_NAME" "$ASSET"
+          fi
